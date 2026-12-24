@@ -9,9 +9,11 @@ There is no automated test suite. Verify a change by building the image and
 exercising the UI/API:
 
 ```sh
+# Compose needs the .env that install.sh creates; on a dev box, stub one
+# first (see the Configuration table in README.md).
 python -m py_compile app/app.py        # syntax check
-BUILD_LOCAL=true docker compose build  # image builds clean
-BUILD_LOCAL=true docker compose up -d  # UI loads, API responds
+docker compose build                   # image builds clean
+docker compose up -d                   # UI loads, API responds
 ```
 
 Full behaviour checks (scan / connect / forget) need a Raspberry Pi or a Linux
@@ -32,9 +34,12 @@ itself targets Python 3.11 (the Docker base image).
 - No secrets in the repo. Committed config carries only env-var *names* or
   neutral placeholders (`change-me`, `192.0.2.x`). Real credentials live in
   `.env` (gitignored, chmod 600).
-- ASCII-only source.
-- `Flask-WTF` is currently unused; if you touch dependencies, confirm each one
-  is actually imported before keeping it.
+- Keep sources mostly ASCII; the odd Unicode character (em dashes,
+  box-drawing comment rules) is fine — don't re-encode whole files for this.
+- `app/requirements.txt` pins direct *and* transitive dependencies
+  (regenerate with `uv pip compile app/requirements.in --python-version 3.11`).
+  If you touch dependencies, confirm each one is actually imported before
+  keeping it.
 
 ## Pull requests
 

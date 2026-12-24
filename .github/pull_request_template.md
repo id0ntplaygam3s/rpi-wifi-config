@@ -5,7 +5,7 @@
 ## Gate
 
 - [ ] `python -m py_compile app/app.py` passes
-- [ ] `BUILD_LOCAL=true docker compose build` succeeds
+- [ ] `docker compose build` succeeds
 - [ ] Verified on a Pi / NetworkManager host, or the PR says what could not be
 
 ## Checks

@@ -14,9 +14,8 @@ the UI/API on a Pi (or at least syntax-checking the app):
 
 ```sh
 python -m py_compile app/app.py        # syntax check (no deps needed)
-BUILD_LOCAL=true docker compose build  # build the image from ./app
-BUILD_LOCAL=true docker compose up -d  # run it locally
-docker compose up -d                   # run the Docker Hub image
+docker compose build                   # build the image from ./app
+docker compose up -d                   # run it (local image if built, else Hub pull)
 ```
 
 - The app needs `flask`, `dbus-python` and a system D-Bus. On a dev machine
@@ -39,8 +38,11 @@ docker compose up -d                   # run the Docker Hub image
 - `polkit/10-wifi-config.rules` — polkit template; the installer substitutes
   the username.
 - `docker-compose.yml` — binds `0.0.0.0:8090`, mounts the system D-Bus socket,
-  `no-new-privileges`. The `BUILD_LOCAL` env var switches between a local
-  build and the Docker Hub image.
+  `no-new-privileges`, runs as `APP_UID` (default 1000). Defines both `build:`
+  (./app) and `image:` (Hub tag): `docker compose build` tags the local build
+  as the Hub image name; `up -d` prefers the local image, else pulls. (The old
+  `BUILD_LOCAL` key-conditional syntax never worked — compose interpolates
+  values, not keys.)
 - `.github/workflows/docker-publish.yml` — Docker Hub publish (push to `main`
   + `workflow_dispatch`).
 
@@ -52,7 +54,8 @@ docker compose up -d                   # run the Docker Hub image
 - **Auth is fail-closed.** If `WIFI_PASS` is empty every protected route
   returns `503` — the app never runs open.
 - **No privileged container.** Only the D-Bus socket is mounted; the container
-  runs as non-root uid 1000 with `no-new-privileges`.
+  runs as a non-root user (uid from `APP_UID` in `.env`, installer-set,
+  default 1000) with `no-new-privileges`.
 - **Wireless only.** The app enumerates and acts on Wi-Fi devices only; it
   never touches eth0 or other device types.
 - **polkit scope is narrow.** The rule grants `org.freedesktop.NetworkManager`
@@ -62,9 +65,10 @@ docker compose up -d                   # run the Docker Hub image
 
 ## Gotchas
 
-- `Flask-WTF` is pinned in `app/requirements.txt` but never imported — the app
-  uses plain Flask + Jinja. Don't assume WTF forms/CSRF exist. (Removal
-  candidate; ask the owner before dropping it.)
+- The app is plain Flask + Jinja — no WTF/CSRF layer.
+  `app/requirements.txt` pins direct *and* transitive deps; regenerate with
+  `uv pip compile app/requirements.in --python-version 3.11` after changing
+  `requirements.in`.
 - Default mismatches: `WIFI_USER` defaults to `admin` in `app.py` but the
   installer writes `pi`; `SECRET_KEY` defaults to `change-me-in-production` in
   the app but the installer generates a random 48-char value;
@@ -73,9 +77,15 @@ docker compose up -d                   # run the Docker Hub image
   prefers `wl*` devices, then any Wi-Fi device.
 - Port 8090 binds `0.0.0.0` (LAN-reachable). The README warns against
   port-forwarding it — keep that warning.
-- CI re-pushes `latest` and `sha-<long>` tags on every push to `main`. Root
-  docs changes don't alter the image (`app/.dockerignore` excludes `*.md`),
-  but the workflow still runs.
+- The container's uid comes from `APP_UID` in `.env` (compose default 1000);
+  the installer writes the invoking user's uid there so it matches the polkit
+  rule and `connection.permissions` (both resolve uid → username). A stale or
+  hand-edited `.env` therefore makes every D-Bus call fail with AccessDenied —
+  check this before debugging auth (FINDINGS M4, applied 2026-12-24).
+- CI re-pushes `latest` and the bare 40-char commit-sha tag on every push to
+  `main` (`type=sha,prefix=,suffix=,format=long` — no `sha-` prefix).
+  Docs-only pushes (`**.md`, `LICENSE`) are skipped via `paths-ignore`;
+  anything under `app/` rebuilds and re-publishes.
 - Commit subjects: `<area>: <what>`, imperative, ≤72 chars; no machine names,
   IPs or test-run narration in messages (see CONTRIBUTING.md). The existing
   history predates this rule and uses bare imperatives — new commits should
@@ -87,5 +97,14 @@ docker compose up -d                   # run the Docker Hub image
   `id0ntplaygam3s`.
 - `.env` is created by `install.sh` (chmod 600) and is gitignored. Never
   commit it.
+- License: MIT License + "Commons Clause" License Condition v1.0
+  (source-available: any use including commercial/internal business use,
+  forks and redistribution OK; selling the Software is not). Replaced
+  PolyForm Noncommercial 1.0.0 on 2026-12-24 by owner decision — don't
+  revert it.
 - `main` is not branch-protected (solo-maintained repo): the owner commits
   directly; outside changes go through a branch + PR.
+- Discovery notes from the 2026-12-24 review live outside the repo, in
+  `../_discovery/`: SUMMARY.md, FINDINGS.md, ROADMAP.md, stage notes
+  (01-map, 02-understand), and the pre-update backup of this file
+  (`AGENTS.md.rpi-wifi-config.orig`).

@@ -42,7 +42,8 @@ That's it. The installer checks your Pi, sets up NetworkManager, generates crede
 - Connect to a network or update credentials for a saved one
 - Add a new network manually (including hidden SSIDs)
 - Remove a saved connection
-- Automatic rollback if a connection attempt fails — ethernet is never affected
+- Automatic rollback if a connection attempt fails — the previous profile is
+  restored and the previous network reconnected; ethernet is never affected
 
 ---
 
@@ -107,9 +108,14 @@ docker compose logs -f    # View logs
 To build locally without the installer:
 
 ```bash
-BUILD_LOCAL=true docker compose build
-BUILD_LOCAL=true docker compose up -d
+docker compose build   # builds ./app and tags it with the image name above
+docker compose up -d   # runs the local image
 ```
+
+The compose file defines both `build:` (from `./app`) and `image:` (the Docker
+Hub tag). `docker compose up -d` runs the locally built image when one exists
+and pulls the Docker Hub image otherwise, so a local build is never silently
+replaced by a pull.
 
 ---
 
@@ -125,14 +131,17 @@ gitignored). The container reads these variables at runtime:
 | `WIFI_INTERFACE` | no | auto | Pin a specific Wi-Fi interface (e.g. `wlan0`). When unset the app prefers `wl*` devices, then any Wi-Fi device |
 | `SECRET_KEY` | recommended | `change-me-in-production`¹ | Flask session-signing key. The installer generates a random 48-char value |
 | `HOSTNAME_DISPLAY` | no | host `hostname` | Name shown in the UI header. The installer sets it from the machine hostname |
+| `APP_UID` | no | `1000` | uid the container process runs as. The installer sets it to your user's uid so the host polkit rule and Wi-Fi profile permissions (which resolve uid to username) match |
 
 ¹ These are the `app.py` defaults. The installer writes `WIFI_USER=pi` and a
 random `SECRET_KEY` into `.env`, so these app defaults only apply when running
 without the installer.
 
-The `BUILD_LOCAL` compose flag (see [Docker](#docker)) is a build-time
-interpolation, not a runtime variable. Never commit `.env` — it holds your
-Wi-Fi admin credentials.
+Values are written double-quoted and escaped, so `WIFI_PASS` may contain any
+characters — spaces, quotes, `#` and `$` included.
+
+Never commit `.env` — it holds your Wi-Fi admin credentials. `.gitignore`
+covers it and the installer's `.env.XXXXXX` temp files.
 
 ---
 
@@ -142,7 +151,9 @@ Wi-Fi admin credentials.
 bash uninstall.sh
 ```
 
-Stops the container, removes the polkit rule, and removes `.env`. The repo is left intact and ready to reinstall.
+Stops the container, removes the polkit rule, removes the NetworkManager
+`conf.d` drop-in (if the installer created one), and removes `.env`. The repo
+is left intact and ready to reinstall.
 
 To fully remove everything:
 
@@ -154,11 +165,17 @@ cd .. && rm -rf rpi-wifi-config/
 
 ## How it works
 
-The app is a Flask server running inside a Docker container as uid 1000 (non-root). It communicates with NetworkManager on the host via the D-Bus system socket, which is bind-mounted into the container at `/run/dbus/system_bus_socket`.
+The app is a Flask server running inside a Docker container as a non-root
+user — the uid recorded in `.env` (`APP_UID`, set by the installer to your
+user's uid, default 1000). It communicates with NetworkManager on the host via the D-Bus system socket, which is bind-mounted into the container at `/run/dbus/system_bus_socket`.
 
 A polkit rule grants the Pi user permission to call NetworkManager D-Bus methods without a password prompt. This is the only host-level privilege required — no `--privileged` flag, no `sudo` inside the container.
 
-When a connection attempt is made, the app snapshots the current active connection first. If the new connection fails to activate within 30 seconds, it automatically reactivates the previous one.
+When a connection attempt is made, the app snapshots the existing profile (if
+any) and the currently active connection first. If activation fails or does
+not complete within 30 seconds, the previous profile is restored and the
+previously active network is reconnected; the status message reports exactly
+what was restored.
 
 ---
 
@@ -166,7 +183,7 @@ When a connection attempt is made, the app snapshots the current active connecti
 
 - Web UI is protected by HTTP Basic Auth
 - Wi-Fi passphrases are passed directly to NetworkManager over D-Bus and are never logged
-- The container runs as uid 1000 (non-root)
+- The container runs as a non-root user (uid from `APP_UID`, default 1000)
 - No `--privileged` flag
 - Only the D-Bus socket is mounted from the host
 - The app never touches eth0 or any non-wireless connection
