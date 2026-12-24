@@ -10,7 +10,7 @@ exercising the UI/API:
 
 ```sh
 # Compose needs the .env that install.sh creates; on a dev box, stub one
-# first (see the Configuration table in README.md).
+# first (see the variable table in docs/configuration.md).
 python -m py_compile app/app.py        # syntax check
 docker compose build                   # image builds clean
 docker compose up -d                   # UI loads, API responds
@@ -46,8 +46,8 @@ itself targets Python 3.11 (the Docker base image).
 - One logical change per PR.
 - The build gate (`py_compile` + `docker compose build`) must be green; state
   the result and any manual verification in the PR description.
-- Update the README when env vars, API routes, the UI or deployment behaviour
-  change.
+- Update the README and the relevant `docs/` page when env vars, API routes,
+  the UI or deployment behaviour change (routing table in `AGENTS.md`).
 - UI changes: screenshots on synthetic data only — no real SSIDs or
   passphrases.
 - `main` is branch-protected: linear history is required, and force-pushes and
