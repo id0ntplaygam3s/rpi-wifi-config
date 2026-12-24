@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 .git/
 .env
+requirements.in
 *.md
 LICENSE
 polkit/

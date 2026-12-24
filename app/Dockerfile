@@ -22,4 +22,9 @@ USER appuser
 
 COPY --chown=appuser:appuser . .
 
+# Liveness probe. /health is unauthenticated; pure Python so the slim image
+# needs no curl or wget.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4)"
+
 CMD ["python", "app.py"]
