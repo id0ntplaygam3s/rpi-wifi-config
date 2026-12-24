@@ -29,7 +29,7 @@ docker compose up -d                   # run it (local image if built, else Hub 
 
 ## Layout
 
-- `app/app.py` — the entire Flask app (~500 lines): D-Bus/NetworkManager
+- `app/app.py` — the entire Flask app (~570 lines): D-Bus/NetworkManager
   helpers, the `require_auth` gate, and every route.
 - `app/templates/index.html` — single-page UI; the header hostname comes from
   `HOSTNAME_DISPLAY`.
@@ -43,6 +43,8 @@ docker compose up -d                   # run it (local image if built, else Hub 
   as the Hub image name; `up -d` prefers the local image, else pulls. (The old
   `BUILD_LOCAL` key-conditional syntax never worked — compose interpolates
   values, not keys.)
+- `docs/` — reference documentation; index at `docs/README.md`. `README.md`
+  is the front door: keep it short.
 - `.github/workflows/docker-publish.yml` — Docker Hub publish (push to `main`
   + `workflow_dispatch`).
 
@@ -75,8 +77,8 @@ docker compose up -d                   # run it (local image if built, else Hub 
   `HOSTNAME_DISPLAY` is set from the host `hostname` at install time.
 - `WIFI_INTERFACE` (optional) pins a named interface; when unset the app
   prefers `wl*` devices, then any Wi-Fi device.
-- Port 8090 binds `0.0.0.0` (LAN-reachable). The README warns against
-  port-forwarding it — keep that warning.
+- Port 8090 binds `0.0.0.0` (LAN-reachable). `docs/architecture.md` carries
+  the warning against port-forwarding it — keep that warning.
 - The container's uid comes from `APP_UID` in `.env` (compose default 1000);
   the installer writes the invoking user's uid there so it matches the polkit
   rule and `connection.permissions` (both resolve uid → username). A stale or
@@ -85,11 +87,38 @@ docker compose up -d                   # run it (local image if built, else Hub 
 - CI re-pushes `latest` and the bare 40-char commit-sha tag on every push to
   `main` (`type=sha,prefix=,suffix=,format=long` — no `sha-` prefix).
   Docs-only pushes (`**.md`, `LICENSE`) are skipped via `paths-ignore`;
-  anything under `app/` rebuilds and re-publishes.
+  anything else (e.g. `install.sh`, even a comment-only edit) rebuilds and
+  re-publishes.
 - Commit subjects: `<area>: <what>`, imperative, ≤72 chars; no machine names,
-  IPs or test-run narration in messages (see CONTRIBUTING.md). The existing
-  history predates this rule and uses bare imperatives — new commits should
-  follow the prefixed form.
+  IPs or test-run narration in messages (see CONTRIBUTING.md). The whole
+  history conforms — the 2026-11-01 commits were rewritten to this form on
+  2026-12-24 (pre-rewrite mirror: `../_audit/backup-mirror.git`).
+
+## Documentation routing
+
+- User-facing intro, feature list and quick start → `README.md` (front door).
+- Env vars and `.env` handling → `docs/configuration.md`.
+- HTTP endpoints → `docs/api.md`.
+- Failure modes and fixes → `docs/troubleshooting.md`.
+- D-Bus/polkit security model and file layout → `docs/architecture.md`.
+- Install, uninstall and container management → `docs/operations.md`.
+- Every `docs/` page opens with an "Applies to" line and ends with a
+  "Next steps" section; keep that convention.
+
+## Pull request description
+
+State what you verified (exact commands and their results) and what you could
+not — full behaviour checks (scan / connect / forget) need a Pi or a host with
+NetworkManager and the system D-Bus. UI changes: screenshots on synthetic data
+only, never real SSIDs or passphrases. Note which doc pages you updated
+(routing table above).
+
+## Releases
+
+None — the project is unversioned (0 tags, no GitHub releases). CI publishes
+`latest` and the bare sha tag on qualifying pushes to `main`; that is the whole
+publishing story. If versioning starts, add tags and a `CHANGELOG.md` and
+revisit this section.
 
 ## Pointers
 
@@ -102,9 +131,13 @@ docker compose up -d                   # run it (local image if built, else Hub 
   forks and redistribution OK; selling the Software is not). Replaced
   PolyForm Noncommercial 1.0.0 on 2026-12-24 by owner decision — don't
   revert it.
-- `main` is not branch-protected (solo-maintained repo): the owner commits
-  directly; outside changes go through a branch + PR.
+- `main` is branch-protected: linear history required; force-pushes and branch
+  deletions blocked; `enforce_admins=true` (no required checks or reviews).
+  Owner exception: the owner commits and merges directly to `main`; outside
+  changes go through a branch + PR. A history rewrite needs owner approval and
+  a temporary protection change (last done 2026-12-24).
 - Discovery notes from the 2026-12-24 review live outside the repo, in
   `../_discovery/`: SUMMARY.md, FINDINGS.md, ROADMAP.md, stage notes
   (01-map, 02-understand), and the pre-update backup of this file
-  (`AGENTS.md.rpi-wifi-config.orig`).
+  (`AGENTS.md.rpi-wifi-config.orig`). The Phase 1 audit lives in `../_audit/`
+  (REPORT.md + backup mirror).
