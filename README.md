@@ -1,5 +1,8 @@
 # rpi-wifi-config
 
+[![Docker Pulls](https://img.shields.io/docker/pulls/id0ntplaygam3s/rpi-wifi-config)](https://hub.docker.com/r/id0ntplaygam3s/rpi-wifi-config)
+[![license: MIT + Commons Clause](https://img.shields.io/badge/license-MIT_+_Commons_Clause-green)](LICENSE)
+
 A lightweight web interface for managing Wi-Fi connections on a Raspberry Pi running Raspberry Pi OS Bullseye or Bookworm (Debian 11/12) with NetworkManager.
 
 Runs as a Docker container. Communicates with NetworkManager over D-Bus. Does not require any privileged container flags.
