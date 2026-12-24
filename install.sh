@@ -1,7 +1,7 @@
 #!/bin/bash
 # wifi-config installer
 # Supports: Raspberry Pi OS Bullseye/Bookworm (Debian 11/12) with NetworkManager
-# Run as the pi user (not root). Will use sudo where needed.
+# Run as your own user (not root). Will use sudo where needed.
 
 set -e
 
