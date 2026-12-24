@@ -10,7 +10,15 @@ services:
       - .env
     security_opt:
       - no-new-privileges:true
-    ${BUILD_LOCAL:+build:}
-    ${BUILD_LOCAL:+  context: ./app}
-    ${BUILD_LOCAL:+  dockerfile: Dockerfile}
-    ${BUILD_LOCAL:-image: id0ntplaygam3s/rpi-wifi-config:latest}
+    # Run as the uid that ran install.sh (written to .env as APP_UID) so host
+    # polkit/profile permissions, which resolve uid -> username, match.
+    user: "${APP_UID:-1000}"
+    # build + image coexist by design: `docker compose build` compiles ./app
+    # and tags it with the image name below; `docker compose up -d` then runs
+    # the local image when present and pulls the Docker Hub image otherwise.
+    # (Compose interpolates values only, never keys, so a BUILD_LOCAL-style
+    # conditional build/image switch cannot work here.)
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    image: id0ntplaygam3s/rpi-wifi-config:latest
