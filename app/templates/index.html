@@ -62,7 +62,7 @@
 
     <h2>Nearby Networks</h2>
     <div class="card">
-        <button id="scan-btn" onclick="doScan()">Scan for networks</button>
+        <button id="scan-btn">Scan for networks</button>
         <div id="scan-results"></div>
 
         <div class="connect-form" id="connect-form" style="display:none">
@@ -76,8 +76,8 @@
                     <label>Password <small>(leave blank for open networks)</small></label>
                     <input type="password" id="psk-input" maxlength="63" autocomplete="new-password" />
                 </div>
-                <button id="connect-btn" onclick="doConnect()" style="margin-bottom:0">Apply</button>
-                <button class="secondary" onclick="hideForm()" style="margin-bottom:0">Cancel</button>
+                <button id="connect-btn" style="margin-bottom:0">Apply</button>
+                <button id="cancel-btn" class="secondary" style="margin-bottom:0">Cancel</button>
             </div>
         </div>
     </div>
@@ -88,34 +88,64 @@
     <script>
         let savedSSIDs = new Set();
         let savedConns = [];
+        const HOSTNAME = {{ hostname | tojson }};
+
+        // ── Small DOM helpers ───────────────────────────────────────────────
+        // Server-provided strings (SSIDs, hostnames, error messages) go in via
+        // textContent/createTextNode only — never innerHTML — and buttons are
+        // wired with addEventListener, never by interpolating data into inline
+        // onclick attributes.
+
+        function makeEl(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined) node.textContent = text;
+            return node;
+        }
+
+        function statusRow(label, value) {
+            const row = makeEl('div', 'row');
+            row.appendChild(makeEl('span', 'label', label));
+            const valueEl = makeEl('span', 'value');
+            if (value instanceof Node) {
+                valueEl.appendChild(value);
+            } else {
+                valueEl.textContent = value;
+            }
+            row.appendChild(valueEl);
+            return row;
+        }
 
         // ── Status ─────────────────────────────────────────────────────────
 
         async function loadStatus() {
-            const el = document.getElementById('status-card');
+            const card = document.getElementById('status-card');
             try {
                 const r = await fetch('/api/status');
                 const d = await r.json();
                 if (d.error) {
-                    el.innerHTML = '<span class="disconnected">Error: ' + d.error + '</span>';
+                    card.textContent = '';
+                    card.appendChild(makeEl('span', 'disconnected', 'Error: ' + d.error));
                     return;
                 }
                 const connected = d.state_code === 100;
                 const dot = connected ? 'dot-green' : (d.state_code === 120 ? 'dot-red' : 'dot-grey');
                 const subtitleEl = document.getElementById('header-subtitle');
                 if (subtitleEl && d.interface) {
-                    subtitleEl.textContent = '{{ hostname }} \u00b7 ' + d.interface;
+                    subtitleEl.textContent = HOSTNAME + ' \u00b7 ' + d.interface;
                 }
-                el.innerHTML = `
-                    <div class="row"><span class="label">Interface</span><span class="value">${d.interface || '\u2014'}</span></div>
-                    <div class="row"><span class="label">State</span><span class="value"><span class="status-dot ${dot}"></span>${d.state}</span></div>
-                    <div class="row"><span class="label">SSID</span><span class="value">${d.ssid || '—'}</span></div>
-                    <div class="row"><span class="label">Signal</span><span class="value">${d.signal !== null ? d.signal + '%' : '—'}</span></div>
-                    <div class="row"><span class="label">Frequency</span><span class="value">${d.frequency ? (d.frequency / 1000).toFixed(1) + ' GHz' : '—'}</span></div>
-                    <div class="row"><span class="label">IP Address</span><span class="value">${d.ip || '—'}</span></div>
-                `;
+                const stateValue = makeEl('span');
+                stateValue.appendChild(makeEl('span', 'status-dot ' + dot));
+                stateValue.appendChild(document.createTextNode(d.state));
+                card.textContent = '';
+                card.appendChild(statusRow('Interface', d.interface || '—'));
+                card.appendChild(statusRow('State', stateValue));
+                card.appendChild(statusRow('SSID', d.ssid || '—'));
+                card.appendChild(statusRow('Signal', d.signal !== null ? d.signal + '%' : '—'));
+                card.appendChild(statusRow('Frequency', d.frequency ? (d.frequency / 1000).toFixed(1) + ' GHz' : '—'));
+                card.appendChild(statusRow('IP Address', d.ip || '—'));
             } catch(e) {
-                el.innerHTML = '<span class="disconnected">Failed to fetch status.</span>';
+                card.innerHTML = '<span class="disconnected">Failed to fetch status.</span>';
             }
         }
 
@@ -139,19 +169,40 @@
 
         function renderSaved() {
             const el = document.getElementById('saved-card');
-            let h = '<table><thead><tr><th>Name</th><th>SSID</th><th></th></tr></thead><tbody>';
-            for (const c of savedConns) {
-                h += `<tr>
-                    <td>${c.id}</td>
-                    <td>${c.ssid}</td>
-                    <td style="text-align:right">
-                        <button class="danger" onclick="doDelete('${c.uuid}', '${c.ssid}')">Remove</button>
-                    </td>
-                </tr>`;
+            el.textContent = '';
+
+            const table = makeEl('table');
+            const headRow = makeEl('tr');
+            for (const label of ['Name', 'SSID', '']) {
+                headRow.appendChild(makeEl('th', null, label));
             }
-            h += '</tbody></table>';
-            h += '<p style="margin-top:12px;margin-bottom:0"><button onclick="showForm(\'\', \'Add new network\')">+ Add network manually</button></p>';
-            el.innerHTML = h;
+            const thead = makeEl('thead');
+            thead.appendChild(headRow);
+            table.appendChild(thead);
+
+            const tbody = makeEl('tbody');
+            for (const c of savedConns) {
+                const row = makeEl('tr');
+                row.appendChild(makeEl('td', null, c.id));
+                row.appendChild(makeEl('td', null, c.ssid));
+                const btnCell = makeEl('td');
+                btnCell.style.textAlign = 'right';
+                const removeBtn = makeEl('button', 'danger', 'Remove');
+                removeBtn.addEventListener('click', () => doDelete(c.uuid, c.ssid));
+                btnCell.appendChild(removeBtn);
+                row.appendChild(btnCell);
+                tbody.appendChild(row);
+            }
+            table.appendChild(tbody);
+            el.appendChild(table);
+
+            const p = makeEl('p');
+            p.style.marginTop = '12px';
+            p.style.marginBottom = '0';
+            const addBtn = makeEl('button', null, '+ Add network manually');
+            addBtn.addEventListener('click', () => showForm('', 'Add new network'));
+            p.appendChild(addBtn);
+            el.appendChild(p);
         }
 
         // ── Scan ────────────────────────────────────────────────────────────
@@ -161,7 +212,7 @@
             const el = document.getElementById('scan-results');
             btn.disabled = true;
             btn.textContent = 'Scanning… (3–5 seconds)';
-            el.innerHTML = '';
+            el.textContent = '';
             try {
                 const r = await fetch('/api/scan');
                 const aps = await r.json();
@@ -169,25 +220,51 @@
                 if (!aps.length) {
                     el.innerHTML = '<p class="label" style="margin:12px 0 0">No networks found.</p>';
                 } else {
-                    let h = '<table style="margin-top:12px"><thead><tr><th>SSID</th><th>Signal</th><th>Band</th><th>Security</th><th></th></tr></thead><tbody>';
-                    for (const ap of aps) {
-                        const saved = savedSSIDs.has(ap.ssid) ? '<span class="badge badge-saved">saved</span>' : '';
-                        const btnLabel = savedSSIDs.has(ap.ssid) ? 'Update' : 'Connect';
-                        h += `<tr class="clickable">
-                            <td>${ap.ssid}${saved}</td>
-                            <td>
-                                <span class="signal-bar"><span class="signal-fill" style="width:${ap.signal}%"></span></span>
-                                ${ap.signal}%
-                            </td>
-                            <td>${ap.band}</td>
-                            <td>${ap.security}</td>
-                            <td><button onclick="showForm('${ap.ssid.replace(/'/g,"\\'")}', '${btnLabel}: ${ap.ssid.replace(/'/g,"\\'")}')">
-                                ${btnLabel}
-                            </button></td>
-                        </tr>`;
+                    const table = makeEl('table');
+                    table.style.marginTop = '12px';
+                    const headRow = makeEl('tr');
+                    for (const label of ['SSID', 'Signal', 'Band', 'Security', '']) {
+                        headRow.appendChild(makeEl('th', null, label));
                     }
-                    h += '</tbody></table>';
-                    el.innerHTML = h;
+                    const thead = makeEl('thead');
+                    thead.appendChild(headRow);
+                    table.appendChild(thead);
+
+                    const tbody = makeEl('tbody');
+                    for (const ap of aps) {
+                        const isSaved = savedSSIDs.has(ap.ssid);
+                        const row = makeEl('tr', 'clickable');
+
+                        const ssidCell = makeEl('td');
+                        ssidCell.textContent = ap.ssid;
+                        if (isSaved) {
+                            ssidCell.appendChild(makeEl('span', 'badge badge-saved', 'saved'));
+                        }
+                        row.appendChild(ssidCell);
+
+                        const signalCell = makeEl('td');
+                        const bar = makeEl('span', 'signal-bar');
+                        const fill = makeEl('span', 'signal-fill');
+                        fill.style.width = ap.signal + '%';
+                        bar.appendChild(fill);
+                        signalCell.appendChild(bar);
+                        signalCell.appendChild(document.createTextNode(ap.signal + '%'));
+                        row.appendChild(signalCell);
+
+                        row.appendChild(makeEl('td', null, ap.band));
+                        row.appendChild(makeEl('td', null, ap.security));
+
+                        const btnCell = makeEl('td');
+                        const connectBtn = makeEl('button', null, isSaved ? 'Update' : 'Connect');
+                        connectBtn.addEventListener('click', () =>
+                            showForm(ap.ssid, (isSaved ? 'Update' : 'Connect') + ': ' + ap.ssid));
+                        btnCell.appendChild(connectBtn);
+                        row.appendChild(btnCell);
+
+                        tbody.appendChild(row);
+                    }
+                    table.appendChild(tbody);
+                    el.appendChild(table);
                 }
             } catch(e) {
                 el.innerHTML = '<p class="disconnected" style="margin:12px 0 0">Scan failed.</p>';
@@ -277,6 +354,9 @@
         }
 
         // ── Init ────────────────────────────────────────────────────────────
+        document.getElementById('scan-btn').addEventListener('click', doScan);
+        document.getElementById('connect-btn').addEventListener('click', doConnect);
+        document.getElementById('cancel-btn').addEventListener('click', hideForm);
         loadStatus();
         loadSaved();
     </script>
