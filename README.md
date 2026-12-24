@@ -172,7 +172,7 @@ The app is a Flask server running inside a Docker container as a non-root
 user — the uid recorded in `.env` (`APP_UID`, set by the installer to your
 user's uid, default 1000). It communicates with NetworkManager on the host via the D-Bus system socket, which is bind-mounted into the container at `/run/dbus/system_bus_socket`.
 
-A polkit rule grants the Pi user permission to call NetworkManager D-Bus methods without a password prompt. This is the only host-level privilege required — no `--privileged` flag, no `sudo` inside the container.
+A polkit rule grants the configured user permission to call NetworkManager D-Bus methods without a password prompt. This is the only host-level privilege required — no `--privileged` flag, no `sudo` inside the container.
 
 When a connection attempt is made, the app snapshots the existing profile (if
 any) and the currently active connection first. If activation fails or does
@@ -199,13 +199,16 @@ what was restored.
 
 **"D-Bus error: AccessDenied" on connect/update**
 
-The existing connection profile is not owned by the pi user. Run:
+The existing connection profile is not owned by the user running the container
+(the uid recorded as `APP_UID` in `.env`). Run:
 
 ```bash
-sudo nmcli connection modify "<connection name>" connection.permissions "user:pi"
+sudo nmcli connection modify "<connection name>" connection.permissions "user:<username>"
 ```
 
-The installer does this automatically for connections that exist at install time. This only occurs for connections added afterwards via another method.
+Replace `<username>` with the user the installer was run as. The installer does
+this automatically for connections that exist at install time. This only occurs
+for connections added afterwards via another method.
 
 **"WIFI_PASS environment variable not set" (503 error)**
 

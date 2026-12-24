@@ -50,4 +50,6 @@ itself targets Python 3.11 (the Docker base image).
   change.
 - UI changes: screenshots on synthetic data only — no real SSIDs or
   passphrases.
-- `main` is not branch-protected; keep history linear and never force-push it.
+- `main` is branch-protected: linear history is required, and force-pushes and
+  branch deletions are blocked (admins included). Keep history linear; rewrites
+  need explicit owner approval and a temporary protection change.
