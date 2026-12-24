@@ -4,6 +4,22 @@ Installing, uninstalling, and day-to-day management of the container.
 
 Applies to: the current `main` branch.
 
+## Requirements
+
+- Raspberry Pi OS Bullseye or Bookworm (Debian 11/12)
+- Docker installed and your user in the `docker` group
+- At least one Wi-Fi interface present (e.g. `wlan0` or `wlan1`) and not rfkill-blocked
+
+To verify:
+
+```bash
+cat /etc/os-release
+ip -o link show | grep -E '^[0-9]+: wl'
+rfkill list wifi
+```
+
+On Bullseye, the installer will automatically install/enable NetworkManager and disable dhcpcd.
+
 ## Installing
 
 ```bash
