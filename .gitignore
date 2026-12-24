@@ -4,3 +4,7 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+
+# Credentials (created by install.sh; .env.XXXXXX are installer temp files)
+.env
+.env.*

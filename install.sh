@@ -21,6 +21,14 @@ success() { echo -e "${GREEN}[OK]${NC} $1"; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $1"; }
 fail()    { echo -e "${RED}[FAIL]${NC} $1"; exit 1; }
 
+# Escape a value for a double-quoted docker-compose .env entry.
+# Compose's env-file reader interpolates $var inside double quotes and honours
+# \" and \\ escapes, so backslash-escaping \ $ " makes any value round-trip
+# literally (spaces, #, ' and $ included).
+dotenv_escape() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/\$/\\$/g' -e 's/"/\\"/g'
+}
+
 echo ""
 echo "================================================"
 echo "  wifi-config installer"
@@ -190,7 +198,6 @@ BUILD_OPTION="${BUILD_OPTION:-1}"
 
 if [ "$BUILD_OPTION" = "2" ]; then
     USE_LOCAL_BUILD=true
-    export BUILD_LOCAL=true
     info "Building from source..."
 
     # Verify repo is complete for local build
@@ -227,6 +234,7 @@ else
     USE_LOCAL_BUILD=false
     info "Using pre-built image from Docker Hub"
 fi
+
 echo ""
 
 # ── Phase 3: Credentials ──────────────────────────────────────────────────────
@@ -261,30 +269,45 @@ else
 
     SECRET_KEY=$(tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 48)
 
-    cat > "$ENV_FILE" << ENVEOF
-SECRET_KEY=${SECRET_KEY}
-WIFI_USER=${WIFI_USER}
-WIFI_PASS=${WIFI_PASS}
-HOSTNAME_DISPLAY=${HOSTNAME}
-ENVEOF
+    # Write via a temp file in the same directory: mktemp creates it mode 600
+    # from the start (no window where .env is world-readable) and the mv is
+    # atomic. Values are double-quoted and backslash-escaped so compose's
+    # env-file parser round-trips them literally.
+    TMP_ENV=$(mktemp "$SCRIPT_DIR/.env.XXXXXX")
+    {
+        printf 'SECRET_KEY="%s"\n' "$(dotenv_escape "$SECRET_KEY")"
+        printf 'WIFI_USER="%s"\n' "$(dotenv_escape "$WIFI_USER")"
+        printf 'WIFI_PASS="%s"\n' "$(dotenv_escape "$WIFI_PASS")"
+        printf 'HOSTNAME_DISPLAY="%s"\n' "$(dotenv_escape "$HOSTNAME")"
+        printf 'APP_UID=%s\n' "$APP_UID"
+    } > "$TMP_ENV"
+    mv "$TMP_ENV" "$ENV_FILE"
 
-    chmod 600 "$ENV_FILE"
-    success "Credentials saved to .env (chmod 600)"
+    success "Credentials saved to .env (mode 600)"
 fi
 
-# ── Phase 3: Record hostname for UI display ───────────────────────────────────
+# ── Phase 4: Record hostname and uid for UI/container ────────────────────────
 
 echo ""
 info "Recording hostname for UI: $HOSTNAME"
 
 if grep -q '^HOSTNAME_DISPLAY=' "$ENV_FILE"; then
-    sed -i "s/^HOSTNAME_DISPLAY=.*/HOSTNAME_DISPLAY=${HOSTNAME}/" "$ENV_FILE"
+    sed -i "s|^HOSTNAME_DISPLAY=.*|HOSTNAME_DISPLAY=\"$(dotenv_escape "$HOSTNAME")\"|" "$ENV_FILE"
 else
-    echo "HOSTNAME_DISPLAY=${HOSTNAME}" >> "$ENV_FILE"
+    printf 'HOSTNAME_DISPLAY="%s"\n' "$(dotenv_escape "$HOSTNAME")" >> "$ENV_FILE"
 fi
 success "Hostname recorded in .env"
 
-# ── Phase 4: Install polkit rule ──────────────────────────────────────────────
+# The container runs as this uid so the host polkit rule and NM profile
+# permissions (which resolve uid -> username) match the invoking user.
+if grep -q '^APP_UID=' "$ENV_FILE"; then
+    sed -i "s/^APP_UID=.*/APP_UID=${APP_UID}/" "$ENV_FILE"
+else
+    echo "APP_UID=${APP_UID}" >> "$ENV_FILE"
+fi
+success "Container uid recorded in .env (APP_UID=${APP_UID})"
+
+# ── Phase 5: Install polkit rule ──────────────────────────────────────────────
 
 echo ""
 info "Installing polkit rule for user: $APP_USER"
@@ -303,7 +326,7 @@ else
     fail "polkit failed to restart. Check: sudo systemctl status polkit"
 fi
 
-# ── Phase 5: Fix permissions on existing Wi-Fi connections ────────────────────
+# ── Phase 6: Fix permissions on existing Wi-Fi connections ────────────────────
 
 echo ""
 info "Setting ownership on existing Wi-Fi connection profiles..."
@@ -345,7 +368,7 @@ else
     echo "  docker compose logs wifi-config"
 fi
 
-# ── Phase 7: Summary ──────────────────────────────────────────────────────────
+# ── Phase 8: Summary ──────────────────────────────────────────────────────────
 
 PI_IP=$(ip -4 addr show eth0 2>/dev/null | grep -oP '(?<=inet\s)\d+\.\d+\.\d+\.\d+' | head -1)
 if [ -z "$PI_IP" ]; then
@@ -355,7 +378,7 @@ if [ -z "$PI_IP" ]; then
     PI_IP="<PI_IP>"
 fi
 
-WIFI_USER_DISPLAY=$(grep WIFI_USER "$ENV_FILE" | cut -d= -f2)
+WIFI_USER_DISPLAY=$(grep '^WIFI_USER=' "$ENV_FILE" | cut -d= -f2- | tr -d '"')
 
 echo ""
 echo "================================================"

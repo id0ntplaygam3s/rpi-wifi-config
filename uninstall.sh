@@ -49,6 +49,15 @@ else
     info "polkit rule not found — skipping"
 fi
 
+# Remove the NetworkManager drop-in the installer may have created
+if [ -f /etc/NetworkManager/conf.d/10-wifi-config-managed.conf ]; then
+    info "Removing NetworkManager conf.d drop-in..."
+    sudo rm /etc/NetworkManager/conf.d/10-wifi-config-managed.conf
+    success "drop-in removed (applies after the next NetworkManager restart)"
+else
+    info "NetworkManager conf.d drop-in not found — skipping"
+fi
+
 # Remove credentials
 if [ -f "$SCRIPT_DIR/.env" ]; then
     info "Removing .env..."
@@ -63,5 +72,5 @@ echo "================================================"
 echo ""
 echo "  The repo files are intact and ready to reinstall."
 echo "  To reinstall: bash install.sh"
-echo "  To fully remove: cd .. && rm -rf wifi-config/"
+echo "  To fully remove: cd .. && rm -rf $(basename "$SCRIPT_DIR")/"
 echo ""
