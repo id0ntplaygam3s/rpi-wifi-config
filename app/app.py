@@ -1,6 +1,6 @@
 import os
 import dbus
-import html
+import hmac
 import time
 import threading
 import re
@@ -47,7 +47,15 @@ def require_auth(f):
         if not AUTH_PASS:
             return Response("WIFI_PASS environment variable not set.", 503)
         auth = request.authorization
-        if not auth or auth.username != AUTH_USER or auth.password != AUTH_PASS:
+        username = auth.username if auth else None
+        password = auth.password if auth else None
+        user_ok = username is not None and hmac.compare_digest(
+            username.encode("utf-8"), AUTH_USER.encode("utf-8")
+        )
+        pass_ok = password is not None and hmac.compare_digest(
+            password.encode("utf-8"), AUTH_PASS.encode("utf-8")
+        )
+        if not (user_ok and pass_ok):
             return Response(
                 "Authentication required.", 401,
                 {"WWW-Authenticate": 'Basic realm="Wi-Fi Config"'},
@@ -127,9 +135,7 @@ def get_wifi_status():
             ap_obj = bus.get_object(NM_BUS_NAME, ap_path)
             ap_props = dbus.Interface(ap_obj, DBUS_PROPS_IFACE)
             ssid_bytes = ap_props.Get(NM_AP_IFACE, "Ssid")
-            result["ssid"] = html.escape(
-                bytes(ssid_bytes).decode("utf-8", errors="replace")
-            )
+            result["ssid"] = bytes(ssid_bytes).decode("utf-8", errors="replace")
             result["frequency"] = int(ap_props.Get(NM_AP_IFACE, "Frequency"))
             result["signal"] = int(ap_props.Get(NM_AP_IFACE, "Strength"))
     except dbus.DBusException:
@@ -144,7 +150,9 @@ def get_wifi_status():
                 "org.freedesktop.NetworkManager.IP4Config", "AddressData"
             )
             if addresses:
-                result["ip"] = str(addresses[0]["address"])
+                result["ip"] = bytes(addresses[0]["address"]).decode(
+                    "utf-8", errors="replace"
+                )
     except dbus.DBusException:
         pass
 
@@ -166,8 +174,7 @@ def get_access_points():
         pass
 
     ap_paths = wireless.GetAllAccessPoints()
-    results = []
-    seen_ssids = set()
+    best_by_ssid = {}
 
     for ap_path in ap_paths:
         try:
@@ -175,28 +182,38 @@ def get_access_points():
             ap_props = dbus.Interface(ap_obj, DBUS_PROPS_IFACE)
             ssid_bytes = ap_props.Get(NM_AP_IFACE, "Ssid")
             ssid = bytes(ssid_bytes).decode("utf-8", errors="replace").strip()
-            if not ssid or ssid in seen_ssids:
+            if not ssid:
                 continue
-            seen_ssids.add(ssid)
             strength = int(ap_props.Get(NM_AP_IFACE, "Strength"))
             frequency = int(ap_props.Get(NM_AP_IFACE, "Frequency"))
             rsn_flags = int(ap_props.Get(NM_AP_IFACE, "RsnFlags"))
             wpa_flags = int(ap_props.Get(NM_AP_IFACE, "WpaFlags"))
-            if rsn_flags or wpa_flags:
-                security = "WPA2" if rsn_flags else "WPA"
+            if rsn_flags:
+                # RSN covers WPA2 and WPA3; don't guess which one this is.
+                security = "WPA2/WPA3"
+            elif wpa_flags:
+                security = "WPA"
             else:
                 security = "Open"
-            results.append({
-                "ssid": html.escape(ssid),
-                "signal": strength,
-                "frequency": frequency,
-                "security": security,
-                "band": "5GHz" if frequency >= 5000 else "2.4GHz",
-            })
+            if frequency >= 5925:
+                band = "6GHz"
+            elif frequency >= 5000:
+                band = "5GHz"
+            else:
+                band = "2.4GHz"
+            current = best_by_ssid.get(ssid)
+            if current is None or strength > current["signal"]:
+                best_by_ssid[ssid] = {
+                    "ssid": ssid,
+                    "signal": strength,
+                    "frequency": frequency,
+                    "security": security,
+                    "band": band,
+                }
         except dbus.DBusException:
             continue
 
-    results.sort(key=lambda x: x["signal"], reverse=True)
+    results = sorted(best_by_ssid.values(), key=lambda x: x["signal"], reverse=True)
     return results
 
 
@@ -219,9 +236,9 @@ def get_saved_connections():
             conn_id = str(s["connection"]["id"])
             uuid = str(s["connection"]["uuid"])
             results.append({
-                "id": html.escape(conn_id),
+                "id": conn_id,
                 "uuid": uuid,
-                "ssid": html.escape(ssid),
+                "ssid": ssid,
                 "path": str(conn_path),
             })
         except (dbus.DBusException, KeyError):
@@ -325,6 +342,47 @@ def validate_passphrase(psk):
     return None
 
 
+def attempt_rollback(nm, wifi_dev_path, existing_conn, existing_settings,
+                     profile_updated, rollback_conn_path):
+    """Best-effort undo of a failed connect attempt.
+
+    Restores the previous profile when this attempt overwrote it, then
+    reactivates the previously active connection. Returns an honest,
+    short status suffix for the user-facing message.
+    """
+    profile_restored = False
+    if profile_updated:
+        try:
+            existing_conn.Update(existing_settings)
+            profile_restored = True
+        except dbus.DBusException:
+            pass
+
+    connection_restored = False
+    if rollback_conn_path:
+        try:
+            nm.ActivateConnection(
+                dbus.ObjectPath(rollback_conn_path),
+                dbus.ObjectPath(wifi_dev_path),
+                dbus.ObjectPath("/"),
+            )
+            connection_restored = True
+        except dbus.DBusException:
+            pass
+
+    if profile_updated and not profile_restored:
+        return " The previous connection profile could not be restored."
+    if rollback_conn_path and not connection_restored:
+        return " The previous connection could not be restored."
+    if profile_restored and connection_restored:
+        return " Previous connection and profile restored."
+    if connection_restored:
+        return " Previous connection restored."
+    if profile_restored:
+        return " Previous profile restored."
+    return ""
+
+
 def connect_to_network(ssid, passphrase):
     bus = get_bus()
     nm = get_nm()
@@ -347,12 +405,14 @@ def connect_to_network(ssid, passphrase):
 
     existing_conn, existing_settings, existing_path = find_connection_by_ssid(ssid)
 
+    profile_updated = False
     try:
         if existing_conn is not None:
             existing_id = str(existing_settings["connection"]["id"])
             existing_uuid = str(existing_settings["connection"]["uuid"])
             settings = build_settings(ssid, passphrase, existing_id, existing_uuid)
             existing_conn.Update(settings)
+            profile_updated = True
             target_conn_path = existing_path
         else:
             settings = build_settings(ssid, passphrase)
@@ -371,19 +431,18 @@ def connect_to_network(ssid, passphrase):
         if success:
             return True, f"Connected to {ssid} successfully."
 
-        if rollback_conn_path:
-            try:
-                nm.ActivateConnection(
-                    dbus.ObjectPath(rollback_conn_path),
-                    dbus.ObjectPath(wifi_dev_path),
-                    dbus.ObjectPath("/"),
-                )
-            except dbus.DBusException:
-                pass
-        return False, f"Could not connect to {ssid} on {iface}. Previous connection restored."
+        rollback_note = attempt_rollback(
+            nm, wifi_dev_path, existing_conn, existing_settings,
+            profile_updated, rollback_conn_path,
+        )
+        return False, f"Could not connect to {ssid} on {iface}." + rollback_note
 
     except dbus.DBusException as e:
-        return False, f"D-Bus error: {str(e)}"
+        rollback_note = attempt_rollback(
+            nm, wifi_dev_path, existing_conn, existing_settings,
+            profile_updated, rollback_conn_path,
+        )
+        return False, f"D-Bus error: {str(e).rstrip('.')}." + rollback_note
 
 
 def delete_connection_by_uuid(uuid):
@@ -457,11 +516,19 @@ def api_connect():
 
     try:
         data = request.get_json(silent=True)
-        if not data:
+        if not isinstance(data, dict):
             return jsonify({"success": False, "message": "Invalid request body."}), 400
 
-        ssid = data.get("ssid", "").strip()
-        passphrase = data.get("passphrase", "").strip()
+        ssid = data.get("ssid", "")
+        passphrase = data.get("passphrase", "")
+        if not isinstance(ssid, str) or not isinstance(passphrase, str):
+            return jsonify({
+                "success": False,
+                "message": "ssid and passphrase must be strings.",
+            }), 400
+
+        ssid = ssid.strip()
+        passphrase = passphrase.strip()
 
         err = validate_ssid(ssid)
         if err:
